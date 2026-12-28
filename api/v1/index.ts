@@ -25,6 +25,101 @@ const WALLPAPERS: Record<string, string> = {
     default: "https://smartford.vercel.app/wallpapers/default/img1.png"
 };
 
+function escapeHtml(value: string): string {
+    return value
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function formatNewsDate(dateStr: string): string {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+    const date = match
+        ? new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12))
+        : new Date(dateStr);
+
+    if (isNaN(date.getTime())) {
+        return dateStr;
+    }
+
+    return new Intl.DateTimeFormat('ru-RU', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+        timeZone: match ? 'UTC' : undefined
+    }).format(date);
+}
+
+async function sendNewsToTelegram(params: {
+    name: string;
+    date: string;
+    text: string;
+    author: string;
+    imageUrl?: string;
+}) {
+    const token = process.env.TELEGRAM_BOT_TOKEN;
+    const chatId = process.env.TELEGRAM_CHAT_ID;
+
+    if (!token || !chatId) {
+        console.warn('Telegram notification skipped: TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is not set');
+        return;
+    }
+
+    const { name, date, text, author, imageUrl } = params;
+
+    const paragraphs = text
+        .split(/\r?\n/)
+        .map((paragraph) => paragraph.trim())
+        .filter(Boolean)
+        .map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`)
+        .join('\n');
+
+    const htmlParts = [
+        `<h1>${escapeHtml(name)}</h1>`,
+        `<p><i>${escapeHtml(formatNewsDate(date))}</i> • <b>Автор:</b> ${escapeHtml(author)}</p>`,
+        imageUrl
+            ? `<img src="tg://photo?id=hero_image" alt="${escapeHtml(name)}" />`
+            : null,
+        '<hr />',
+        paragraphs
+    ].filter(Boolean);
+
+    const richMessage: Record<string, unknown> = {
+        html: htmlParts.join('\n')
+    };
+
+    if (imageUrl) {
+        richMessage.media = [
+            {
+                id: 'hero_image',
+                media: {
+                    type: 'photo',
+                    media: imageUrl
+                }
+            }
+        ];
+    }
+
+    try {
+        const response = await fetch(`https://api.telegram.org/bot${token}/sendRichMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                chat_id: chatId,
+                rich_message: richMessage
+            })
+        });
+
+        if (!response.ok) {
+            const errorBody = await response.text();
+            console.error('Telegram sendRichMessage error:', response.status, errorBody);
+        }
+    } catch (error) {
+        console.error('Telegram sendRichMessage request failed:', error);
+    }
+}
+
 
 
 
@@ -342,7 +437,8 @@ app.post('/api/v1/news/create', async (req: Request, res: Response) => {
 
         if (newsError) throw newsError;
 
-        
+        let imageUrl: string | undefined;
+
         if (image) {
             try {
                 
@@ -384,8 +480,7 @@ app.post('/api/v1/news/create', async (req: Request, res: Response) => {
                     .from('smartford')
                     .getPublicUrl(filePath);
 
-                
-                
+                imageUrl = urlData.publicUrl;
 
             } catch (imgError) {
                 console.error('Image processing error:', imgError);
@@ -394,6 +489,14 @@ app.post('/api/v1/news/create', async (req: Request, res: Response) => {
                 return res.status(500).json({ error: 'Failed to process image' });
             }
         }
+
+        await sendNewsToTelegram({
+            name,
+            date,
+            text,
+            author: user.name,
+            imageUrl
+        });
 
         res.status(201).json({
             message: 'News created successfully',
