@@ -49,6 +49,7 @@ export function NewsDetail() {
   const [editDate, setEditDate] = useState('');
   const [editText, setEditText] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSendingTelegram, setIsSendingTelegram] = useState(false);
 
   
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
@@ -198,6 +199,34 @@ export function NewsDetail() {
     }
   };
 
+  const handleSendTelegram = async () => {
+    if (isSendingTelegram) return;
+
+    setIsSendingTelegram(true);
+    const token = localStorage.getItem('token');
+
+    try {
+      const res = await fetch(`/api/v1/news/send-telegram/${id}`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.error || 'Ошибка отправки в Telegram');
+      }
+
+      window.M3eSnackbar?.open('Новость отправлена в Telegram!');
+    } catch (error: any) {
+      window.M3eSnackbar?.open(error.message || 'Ошибка при отправке в Telegram');
+    } finally {
+      setIsSendingTelegram(false);
+    }
+  };
+
   
   const handleDeleteClick = () => {
     setShowDeleteDialog(true);
@@ -297,6 +326,10 @@ export function NewsDetail() {
                 <M3eFabMenuItem onClick={handleEditClick}>
                   <M3eIcon slot="icon" variant="rounded" name="edit" filled />
                   Редактировать
+                </M3eFabMenuItem>
+                <M3eFabMenuItem onClick={handleSendTelegram}>
+                  <M3eIcon slot="icon" variant="rounded" name="send" filled />
+                  {isSendingTelegram ? 'Отправка...' : 'Отправить в Telegram'}
                 </M3eFabMenuItem>
                 <M3eFabMenuItem onClick={handleDeleteClick} style={{ color: 'var(--md-sys-color-error)' }}>
                   <M3eIcon slot="icon" variant="rounded" name="delete" filled />

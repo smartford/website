@@ -57,13 +57,13 @@ async function sendNewsToTelegram(params: {
     text: string;
     author: string;
     imageUrl?: string;
-}) {
+}): Promise<boolean> {
     const token = process.env.TELEGRAM_BOT_TOKEN;
     const chatId = process.env.TELEGRAM_CHAT_ID;
 
     if (!token || !chatId) {
         console.warn('Telegram notification skipped: TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is not set');
-        return;
+        return false;
     }
 
     const { name, date, text, author, imageUrl } = params;
@@ -114,9 +114,13 @@ async function sendNewsToTelegram(params: {
         if (!response.ok) {
             const errorBody = await response.text();
             console.error('Telegram sendRichMessage error:', response.status, errorBody);
+            return false;
         }
+
+        return true;
     } catch (error) {
         console.error('Telegram sendRichMessage request failed:', error);
+        return false;
     }
 }
 
@@ -582,6 +586,71 @@ app.put('/api/v1/news/update/:id', async (req: Request, res: Response) => {
     }
 });
 
+
+app.post('/api/v1/news/send-telegram/:id', async (req: Request, res: Response) => {
+    try {
+        const authHeader = req.headers.authorization;
+        if (!authHeader || !authHeader.startsWith('Bearer ')) {
+            return res.status(401).json({ error: 'No token provided' });
+        }
+
+        const token = authHeader.split(' ')[1];
+        const decoded = jwt.verify(token, JWT_SECRET) as any;
+
+        const { data: user, error: userError } = await supabase
+            .from('smartford_accounts')
+            .select('is_owner')
+            .eq('id', decoded.id)
+            .single();
+
+        if (userError || !user) {
+            return res.status(401).json({ error: 'User not found' });
+        }
+
+        if (!user.is_owner) {
+            return res.status(403).json({ error: 'Access denied. Owner only.' });
+        }
+
+        const idParam = req.params.id as string | undefined;
+        if (!idParam) {
+            return res.status(400).json({ error: 'News ID required' });
+        }
+
+        const newsId = parseInt(idParam, 10);
+        if (isNaN(newsId)) {
+            return res.status(400).json({ error: 'Invalid news ID' });
+        }
+
+        const { data: news, error: newsError } = await supabase
+            .from('smartford_news')
+            .select('*')
+            .eq('id', newsId)
+            .single();
+
+        if (newsError || !news) {
+            return res.status(404).json({ error: 'News not found' });
+        }
+
+        const imageUrl = news.preview_url || `${supabaseUrl}/storage/v1/object/public/smartford/news/${news.id}/${news.id}.png`;
+
+        const sent = await sendNewsToTelegram({
+            name: news.name,
+            date: news.date,
+            text: news.text,
+            author: news.author,
+            imageUrl
+        });
+
+        if (!sent) {
+            return res.status(502).json({ error: 'Failed to send news to Telegram' });
+        }
+
+        res.json({ message: 'News sent to Telegram successfully' });
+    } catch (error) {
+        console.error('News send to Telegram error:', error);
+        res.status(500).json({ error: 'Failed to send news to Telegram' });
+    }
+});
 
 app.delete('/api/v1/news/delete/:id', async (req: Request, res: Response) => {
     try {
